@@ -1,0 +1,537 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EventType {
+  BUILTIN_ISLAMIC
+  CUSTOM
+}
+
+enum CalendarType {
+  GREGORIAN
+  HIJRI
+}
+
+enum RecurrenceType {
+  ONE_TIME_GREGORIAN
+  DAILY
+  WEEKLY
+  MONTHLY_GREGORIAN
+  ANNUAL_GREGORIAN
+  ANNUAL_HIJRI
+  HIJRI_RANGE
+}
+
+enum ContentSelectionMode {
+  TOPIC_MATCH
+  MANUAL
+  HYBRID
+}
+
+enum ContentType {
+  QURAN_AYAT
+  SURAH
+  HADITH
+  DUA
+  ISLAMIC_NOTE
+  MORNING_REMINDER
+  EVENING_REMINDER
+  SPECIAL_ANNOUNCEMENT
+}
+
+enum ContentStatus {
+  DRAFT
+  APPROVED
+  ARCHIVED
+}
+
+enum TemplateType {
+  DAILY_REMINDER
+  ISLAMIC_EVENT
+  CUSTOM_EVENT
+  BROADCAST
+}
+
+enum ConflictPolicy {
+  SEND_ALL
+  HIGHEST_PRIORITY
+  COMBINE
+}
+
+enum OccurrenceStatus {
+  PENDING
+  GENERATED
+  SKIPPED
+  ISSUE
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
+}
+
+enum BroadcastTargetMode {
+  ALL_ACTIVE
+  ADMIN_TEST
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum DeliveryStatus {
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum WorkerStatus {
+  HEALTHY
+  DEGRADED
+  STOPPED
+}
+
+enum AudioCategory {
+  SURAH
+  TILAWAT
+  DUA
+  REMINDER
+  OTHER
+}
+
+enum AudioStorageProvider {
+  LOCAL
+  R2
+}
+
+model Admin {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String   @default("Administrator")
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model AppSettings {
+  id                          String         @id @default("default")
+  appName                     String         @default("Daily Noor")
+  timezone                    String         @default("Asia/Dhaka")
+  defaultLanguage             String         @default("bn")
+  defaultDeliveryTime         String         @default("06:00")
+  hijriCalculationMethod      Int            @default(1)
+  hijriAdjustment             Int            @default(0)
+  calendarSyncIntervalMinutes Int            @default(720)
+  botUsername                 String?
+  adminTestChatId             String?
+  welcomeMessage              String         @default("Assalamu Alaikum! Welcome to Daily Noor. You will receive daily Quranic verses, Islamic reminders, and important Hijri calendar notifications here. Send /stop anytime to unsubscribe.")
+  unsubscribeMessage          String         @default("You have been unsubscribed from Daily Noor reminders. Send /start anytime to rejoin.")
+  automationEnabled           Boolean        @default(false)
+  defaultRetryLimit           Int            @default(3)
+  duplicateAvoidanceDays      Int            @default(14)
+  conflictPolicy              ConflictPolicy @default(HIGHEST_PRIORITY)
+  deliveryRatePerSecond       Int            @default(20)
+  dailyPerspectiveEnabled     Boolean        @default(true)
+  aiRecommendationEnabled     Boolean        @default(false)
+  aiWishesEnabled             Boolean        @default(false)
+  lastCalendarSyncAt          DateTime?
+  lastCalendarSyncStatus      String?
+  lastCalendarSyncError       String?
+  createdAt                   DateTime       @default(now())
+  updatedAt                   DateTime       @updatedAt
+}
+
+model CalendarDay {
+  id                String   @id @default(cuid())
+  gregorianDate     String   @unique // YYYY-MM-DD
+  gregorianDay      Int
+  gregorianMonth    Int
+  gregorianYear     Int
+  weekday           String
+  hijriDate         String // DD-MM-YYYY
+  hijriDay          Int
+  hijriMonth        Int
+  hijriMonthNameEn  String
+  hijriMonthNameAr  String
+  hijriYear         Int
+  hijriDaysInMonth  Int      @default(30)
+  isCalculated      Boolean  @default(true)
+  calculationMethod Int      @default(1)
+  adjustment        Int      @default(0)
+  rawPayload        Json?
+  syncedAt          DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([gregorianYear, gregorianMonth])
+  @@index([hijriYear, hijriMonth, hijriDay])
+}
+
+model CalendarOverride {
+  id               String   @id @default(cuid())
+  gregorianDate    String   @unique // YYYY-MM-DD
+  hijriDay         Int
+  hijriMonth       Int
+  hijriYear        Int
+  hijriMonthNameEn String
+  note             String?
+  isObserved       Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([hijriYear, hijriMonth, hijriDay])
+}
+
+model Event {
+  id                   String               @id @default(cuid())
+  slug                 String               @unique
+  name                 String
+  description          String?
+  eventType            EventType            @default(CUSTOM)
+  calendarType         CalendarType         @default(GREGORIAN)
+  startDate            String?              // YYYY-MM-DD for one-time / Gregorian start
+  endDate              String?              // YYYY-MM-DD optional end
+  hijriMonth           Int?
+  hijriDay             Int?
+  hijriEndMonth        Int?
+  hijriEndDay          Int?
+  observedDayOffset    Int                  @default(0)
+  recurrenceType       RecurrenceType       @default(ONE_TIME_GREGORIAN)
+  recurrenceDayOfWeek  Int?                 // 0 (Sunday) .. 6 (Saturday), 5 = Friday
+  offsetDays           Int                  @default(0) // -N before, 0 on day, +N after
+  topicTags            String[]             @default([])
+  priority             Int                  @default(50)
+  deliveryTime         String               @default("06:00")
+  contentSelectionMode ContentSelectionMode @default(TOPIC_MATCH)
+  templateType         TemplateType         @default(ISLAMIC_EVENT)
+  isBuiltin            Boolean              @default(false)
+  enabled              Boolean              @default(true)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  assignedContents EventContent[]
+  schedules        Schedule[]
+  occurrences      EventOccurrence[]
+
+  @@index([enabled, calendarType])
+  @@index([recurrenceType])
+}
+
+model EventContent {
+  id        String   @id @default(cuid())
+  eventId   String
+  contentId String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, contentId])
+  @@index([contentId])
+}
+
+model Content {
+  id               String        @id @default(cuid())
+  title            String
+  contentType      ContentType
+  arabicText       String?
+  translationBn    String?
+  translationEn    String?
+  reflection       String?
+  sourceReference  String?
+  sourceUrl        String?
+  surahNumber      Int?
+  ayatRange        String?
+  hadithCollection String?
+  hadithReference  String?
+  audioUrl         String?
+  audioTitle       String?
+  audioPerformer   String?
+  status           ContentStatus @default(DRAFT)
+  lastDeliveredAt  DateTime?
+  deliveryCount    Int           @default(0)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  tags          ContentTag[]
+  eventLinks    EventContent[]
+  schedules     Schedule[]
+  occurrences   EventOccurrence[]
+  broadcasts    Broadcast[]
+  deliveryLogs  DeliveryLog[]
+
+  @@index([status, contentType])
+  @@index([lastDeliveredAt])
+}
+
+model Tag {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  slug        String       @unique
+  description String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  contents ContentTag[]
+}
+
+model ContentTag {
+  contentId String
+  tagId     String
+
+  content Content @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contentId, tagId])
+  @@index([tagId])
+}
+
+model Subscriber {
+  id                 String    @id @default(cuid())
+  telegramChatId     String    @unique
+  username           String?
+  firstName          String?
+  isActive           Boolean   @default(true)
+  subscribedAt       DateTime  @default(now())
+  unsubscribedAt     DateTime?
+  lastDeliveredAt    DateTime?
+  totalDelivered     Int       @default(0)
+  deactivatedByAdmin Boolean   @default(false)
+  blockedBot         Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  jobs            MessageJob[]
+  deliveryLogs    DeliveryLog[]
+  acknowledgments MessageAcknowledgment[]
+
+  @@index([isActive])
+}
+
+model MessageTemplate {
+  id        String       @id @default(cuid())
+  key       String       @unique
+  name      String
+  type      TemplateType
+  body      String
+  isDefault Boolean      @default(false)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+}
+
+model Schedule {
+  id             String         @id @default(cuid())
+  name           String
+  description    String?
+  eventId        String?
+  recurrenceType RecurrenceType @default(DAILY)
+  timeOfDay      String         @default("06:00")
+  timezone       String         @default("Asia/Dhaka")
+  dayOfWeek      Int?
+  dayOfMonth     Int?
+  topicTags      String[]       @default([])
+  contentId      String?
+  templateType   TemplateType   @default(DAILY_REMINDER)
+  enabled        Boolean        @default(true)
+  lastRunAt      DateTime?
+  nextRunAt      DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  event       Event?            @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  content     Content?          @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  occurrences EventOccurrence[]
+
+  @@index([enabled, timeOfDay])
+}
+
+model EventOccurrence {
+  id              String           @id @default(cuid())
+  occurrenceKey   String           @unique
+  eventId         String?
+  scheduleId      String?
+  occurrenceDate  String           // YYYY-MM-DD in configured timezone
+  hijriDateLabel  String?
+  status          OccurrenceStatus @default(PENDING)
+  issueReason     String?
+  contentId       String?
+  renderedMessage String?
+  scheduledFor    DateTime
+  readCount       Int              @default(0)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  event           Event?                  @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  schedule        Schedule?               @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  content         Content?                @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  jobs            MessageJob[]
+  deliveryLogs    DeliveryLog[]
+  acknowledgments MessageAcknowledgment[]
+
+  @@index([occurrenceDate, status])
+}
+
+model Broadcast {
+  id                  String              @id @default(cuid())
+  title               String
+  contentId           String?
+  messageBody         String
+  templateType        TemplateType        @default(BROADCAST)
+  status              BroadcastStatus     @default(DRAFT)
+  targetMode          BroadcastTargetMode @default(ALL_ACTIVE)
+  scheduledFor        DateTime?
+  confirmedAt         DateTime?
+  estimatedRecipients Int                 @default(0)
+  sentCount           Int                 @default(0)
+  failedCount         Int                 @default(0)
+  readCount           Int                 @default(0)
+  audioUrl            String?
+  audioTitle          String?
+  audioPerformer      String?
+  linkUrl             String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  content         Content?                @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  jobs            MessageJob[]
+  deliveryLogs    DeliveryLog[]
+  acknowledgments MessageAcknowledgment[]
+
+  @@index([status, scheduledFor])
+}
+
+model MessageJob {
+  id                String    @id @default(cuid())
+  idempotencyKey    String    @unique
+  occurrenceId      String?
+  broadcastId       String?
+  subscriberId      String?
+  telegramChatId    String
+  messageText       String
+  audioUrl          String?
+  audioTitle        String?
+  audioPerformer    String?
+  linkUrl           String?
+  status            JobStatus @default(PENDING)
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3)
+  scheduledFor      DateTime  @default(now())
+  lockedAt          DateTime?
+  lockedBy          String?
+  nextRetryAt       DateTime?
+  sentAt            DateTime?
+  lastError         String?
+  telegramMessageId String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  occurrence   EventOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: SetNull)
+  broadcast    Broadcast?       @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
+  subscriber   Subscriber?      @relation(fields: [subscriberId], references: [id], onDelete: SetNull)
+  deliveryLogs DeliveryLog[]
+
+  @@index([status, scheduledFor, nextRetryAt])
+  @@index([lockedAt])
+  @@index([broadcastId, status])
+}
+
+model DeliveryLog {
+  id                String         @id @default(cuid())
+  deliveryKey       String         @unique
+  jobId             String?
+  subscriberId      String?
+  telegramChatId    String
+  occurrenceId      String?
+  broadcastId       String?
+  contentId         String?
+  status            DeliveryStatus
+  errorCode         String?
+  errorMessage      String?
+  telegramMessageId String?
+  deliveredAt       DateTime       @default(now())
+  createdAt         DateTime       @default(now())
+
+  job        MessageJob?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  subscriber Subscriber?      @relation(fields: [subscriberId], references: [id], onDelete: SetNull)
+  occurrence EventOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: SetNull)
+  broadcast  Broadcast?       @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
+  content    Content?         @relation(fields: [contentId], references: [id], onDelete: SetNull)
+
+  @@index([deliveredAt, status])
+  @@index([subscriberId])
+  @@index([broadcastId])
+}
+
+model WorkerHeartbeat {
+  id                 String       @id @default(cuid())
+  workerId           String       @unique
+  status             WorkerStatus @default(HEALTHY)
+  telegramMode       String       @default("mock")
+  telegramConnected  Boolean      @default(false)
+  lastBeatAt         DateTime     @default(now())
+  lastSchedulerRunAt DateTime?
+  lastCalendarSyncAt DateTime?
+  activeJobsCount    Int          @default(0)
+  metadata           Json?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([lastBeatAt])
+}
+
+model AudioAsset {
+  id              String               @id @default(cuid())
+  title           String
+  performer       String?
+  category        AudioCategory        @default(TILAWAT)
+  storageProvider AudioStorageProvider @default(LOCAL)
+  storageKey      String               @unique
+  audioUrl        String
+  mimeType        String
+  sizeBytes       Int
+  tags            String[]             @default([])
+  surahNumber     Int?
+  ayatRange       String?
+  description     String?
+  status          ContentStatus        @default(APPROVED)
+  lastDeliveredAt DateTime?
+  deliveryCount   Int                  @default(0)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([status, category])
+  @@index([lastDeliveredAt])
+}
+
+model MessageAcknowledgment {
+  id             String   @id @default(cuid())
+  ackKey         String   @unique
+  broadcastId    String?
+  occurrenceId   String?
+  subscriberId   String?
+  telegramChatId String
+  actionLabel    String   @default("AMEEN")
+  createdAt      DateTime @default(now())
+
+  broadcast  Broadcast?       @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  occurrence EventOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: Cascade)
+  subscriber Subscriber?      @relation(fields: [subscriberId], references: [id], onDelete: SetNull)
+
+  @@index([broadcastId])
+  @@index([occurrenceId])
+}

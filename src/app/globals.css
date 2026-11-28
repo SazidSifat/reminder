@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #f7f9f8;
+  --foreground: #14201d;
+  --card: #ffffff;
+  --card-foreground: #14201d;
+  --popover: #ffffff;
+  --popover-foreground: #14201d;
+  --primary: #5a716b;
+  --primary-foreground: #ffffff;
+  --secondary: #ebf0ee;
+  --secondary-foreground: #23332f;
+  --muted: #eef2f0;
+  --muted-foreground: #5c6b67;
+  --accent: #e4ebe8;
+  --accent-foreground: #1d2c28;
+  --destructive: #c44536;
+  --destructive-foreground: #ffffff;
+  --border: #dfe6e3;
+  --input: #d5dfdb;
+  --ring: #5a716b;
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: #0f1614;
+  --foreground: #eef3f1;
+  --card: #161f1d;
+  --card-foreground: #eef3f1;
+  --popover: #161f1d;
+  --popover-foreground: #eef3f1;
+  --primary: #728e87;
+  --primary-foreground: #0c1311;
+  --secondary: #1e2a27;
+  --secondary-foreground: #dde7e4;
+  --muted: #1b2623;
+  --muted-foreground: #96a8a3;
+  --accent: #22302c;
+  --accent-foreground: #eef3f1;
+  --destructive: #d95d4c;
+  --destructive-foreground: #ffffff;
+  --border: #263430;
+  --input: #2c3c37;
+  --ring: #728e87;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-inter), var(--font-bengali), system-ui, sans-serif;
+  --font-arabic: var(--font-arabic), "Noto Naskh Arabic", serif;
+  --font-bengali: var(--font-bengali), "Noto Sans Bengali", sans-serif;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-arabic {
+  font-family: var(--font-arabic);
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+
+.font-bengali {
+  font-family: var(--font-bengali);
+}
