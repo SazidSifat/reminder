@@ -50,6 +50,15 @@ async function main() {
   let bot: ReturnType<typeof createGrammyBotInstance> | null = null;
   if (isTelegramLiveEnabled()) {
     bot = createGrammyBotInstance(env.TELEGRAM_BOT_TOKEN);
+    bot.api
+      .setMyCommands([
+        { command: "start", description: "Subscribe & open Surah List menu" },
+        { command: "surahs", description: "Browse and play saved Surahs" },
+        { command: "help", description: "Show bot commands" },
+        { command: "stop", description: "Unsubscribe from reminders" },
+      ])
+      .catch((err) => logger.warn("Failed to set Telegram bot menu commands", { error: err }));
+
     bot.start({
       onStart: (botInfo) => {
         logger.info("Telegram bot polling started", { username: botInfo.username });

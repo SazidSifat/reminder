@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveAudioForTelegram, saveUploadedAudioFile } from "@/lib/audio-storage";
 import { recommendDailyPackage, resolveDailyPerspective, findAudioForContext } from "@/modules/perspective/service";
 import { generateBroadcastMessageFromAudio } from "@/modules/broadcasts/service";
+import { buildSurahListKeyboard, listSavedSurahAudioPage } from "@/services/telegram/client";
 import { ResolvedCalendarDay } from "@/modules/calendar/service";
 
 function makeDay(overrides: Partial<ResolvedCalendarDay> = {}): ResolvedCalendarDay {
@@ -247,5 +248,15 @@ describe("Cloudflare R2 storage, everyday perspective & AI recommendation", () =
     expect(generated.tags).toEqual(expect.arrayContaining(["jumuah", "hope", "salah"]));
     expect(generated.messageBody).toContain(taggedAudio.title);
     expect(generated.contentId).not.toBeNull();
+
+    // Telegram Surah List query & inline keyboard builder
+    const pageData = await listSavedSurahAudioPage(0, 8);
+    expect(pageData.items.some((item) => item.id === taggedAudio.id)).toBe(true);
+    const kb = buildSurahListKeyboard(pageData.items, pageData.page, pageData.totalPages);
+    expect(kb.inline_keyboard.length).toBeGreaterThanOrEqual(1);
+    const flatButtons = kb.inline_keyboard.flat();
+    expect(
+      flatButtons.some((btn) => "callback_data" in btn && btn.callback_data === `surah:send:${taggedAudio.id}`)
+    ).toBe(true);
   });
 });

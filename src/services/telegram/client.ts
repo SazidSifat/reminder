@@ -1,4 +1,5 @@
-import { Bot, GrammyError, InlineKeyboard, InputFile } from "grammy";
+import { AudioCategory, ContentStatus } from "@prisma/client";
+import { Bot, GrammyError, InlineKeyboard, InputFile, Keyboard } from "grammy";
 import { getEnv, isTelegramLiveEnabled } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -7,7 +8,21 @@ import {
   deactivateTelegramSubscriber,
   upsertTelegramSubscriber,
 } from "@/modules/subscribers/service";
-import { splitTelegramMessage } from "@/modules/templates/service";
+import { escapeTelegramHtml, splitTelegramMessage } from "@/modules/templates/service";
+
+export const SURAH_MENU_BUTTON_LABEL = "🎧 Surah List";
+
+async function resolveGrammyAudioInput(audioUrl?: string | null): Promise<InputFile | string | null> {
+  const resolved = await resolveAudioForTelegram(audioUrl);
+  if (!resolved) return null;
+  if (resolved.type === "file") {
+    return new InputFile(resolved.filePath, resolved.fileName);
+  }
+  if (resolved.type === "buffer") {
+    return new InputFile(resolved.buffer, resolved.fileName);
+  }
+  return resolved.url;
+}
 
 export interface TelegramSendResult {
   ok: boolean;
@@ -111,16 +126,10 @@ class LiveTelegramTransport implements TelegramTransport {
           )
         : undefined;
 
-      const resolvedAudio = await resolveAudioForTelegram(params.audioUrl);
+      const audioInput = await resolveGrammyAudioInput(params.audioUrl);
       let lastMsgId: string | undefined;
 
-      if (resolvedAudio) {
-        const audioInput =
-          resolvedAudio.type === "file"
-            ? new InputFile(resolvedAudio.filePath, resolvedAudio.fileName)
-            : resolvedAudio.type === "buffer"
-              ? new InputFile(resolvedAudio.buffer, resolvedAudio.fileName)
-              : resolvedAudio.url;
+      if (audioInput) {
 
         // Telegram sendAudio supports captions up to 1024 characters
         const canAttachCaption = fullText.length > 0 && fullText.length <= 1024;
@@ -250,11 +259,70 @@ export function getBotHelpMessage(): string {
     "",
     "Available commands:",
     "/start — Subscribe to Daily Noor reminders",
+    "/surahs — Browse & play saved Surahs",
     "/stop — Unsubscribe from reminders",
     "/help — Show this help message",
     "",
-    "All reminder schedules and content are curated by the Daily Noor administrator.",
+    `You can also tap <b>${SURAH_MENU_BUTTON_LABEL}</b> on the bottom menu anytime.`,
   ].join("\n");
+}
+
+export function buildMainMenuKeyboard(): Keyboard {
+  return new Keyboard().text(SURAH_MENU_BUTTON_LABEL).resized().persistent();
+}
+
+export async function listSavedSurahAudioPage(page = 0, pageSize = 8) {
+  const safePage = Math.max(0, page);
+  const where = {
+    status: ContentStatus.APPROVED,
+    category: { in: [AudioCategory.SURAH, AudioCategory.TILAWAT] },
+  };
+
+  const [items, total] = await Promise.all([
+    prisma.audioAsset.findMany({
+      where,
+      orderBy: [{ surahNumber: "asc" }, { title: "asc" }],
+      skip: safePage * pageSize,
+      take: pageSize,
+      select: {
+        id: true,
+        title: true,
+        performer: true,
+        surahNumber: true,
+        storageProvider: true,
+      },
+    }),
+    prisma.audioAsset.count({ where }),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { items, total, page: safePage, totalPages };
+}
+
+export function buildSurahListKeyboard(
+  items: Array<{ id: string; title: string; surahNumber: number | null; performer: string | null }>,
+  page: number,
+  totalPages: number
+): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const item of items) {
+    const prefix = item.surahNumber ? `${item.surahNumber}. ` : "🎧 ";
+    const reciter = item.performer ? ` — ${item.performer}` : "";
+    const label = `${prefix}${item.title}${reciter}`.slice(0, 60);
+    kb.text(label, `surah:send:${item.id}`).row();
+  }
+
+  if (totalPages > 1) {
+    if (page > 0) {
+      kb.text("⬅️ Prev", `surah:list:${page - 1}`);
+    }
+    if (page + 1 < totalPages) {
+      kb.text("Next ➡️", `surah:list:${page + 1}`);
+    }
+    kb.row();
+  }
+
+  return kb;
 }
 
 export async function handleAmeenAckCallback(input: {
@@ -329,17 +397,109 @@ export function createGrammyBotInstance(token: string): Bot {
       username: ctx.from?.username ?? null,
       firstName: ctx.from?.first_name ?? null,
     });
-    await ctx.reply(replyText);
+    await ctx.reply(replyText, { reply_markup: buildMainMenuKeyboard() });
   });
 
   bot.command("stop", async (ctx) => {
     const chatId = String(ctx.chat.id);
     const replyText = await handleBotStopCommand(chatId);
-    await ctx.reply(replyText);
+    await ctx.reply(replyText, { reply_markup: { remove_keyboard: true } });
   });
 
   bot.command("help", async (ctx) => {
-    await ctx.reply(getBotHelpMessage(), { parse_mode: "HTML" });
+    await ctx.reply(getBotHelpMessage(), {
+      parse_mode: "HTML",
+      reply_markup: buildMainMenuKeyboard(),
+    });
+  });
+
+  const sendSurahListMessage = async (ctx: {
+    reply: (text: string, opts?: Record<string, unknown>) => Promise<unknown>;
+  }) => {
+    const { items, total, page, totalPages } = await listSavedSurahAudioPage(0);
+    if (items.length === 0) {
+      await ctx.reply("No saved Surah audio is available yet. Please check back soon.");
+      return;
+    }
+    await ctx.reply(
+      `🎧 <b>Surah Audio Library</b> (${total} available)\nTap any Surah below to listen directly in chat:`,
+      {
+        parse_mode: "HTML",
+        reply_markup: buildSurahListKeyboard(items, page, totalPages),
+      }
+    );
+  };
+
+  bot.command("surahs", async (ctx) => {
+    await sendSurahListMessage(ctx);
+  });
+
+  bot.hears(SURAH_MENU_BUTTON_LABEL, async (ctx) => {
+    await sendSurahListMessage(ctx);
+  });
+
+  bot.callbackQuery(/^surah:list:(\d+)$/, async (ctx) => {
+    const targetPage = Number(ctx.match[1] ?? "0");
+    const { items, total, page, totalPages } = await listSavedSurahAudioPage(targetPage);
+    await ctx.answerCallbackQuery();
+    if (items.length === 0) {
+      return;
+    }
+    try {
+      await ctx.editMessageText(
+        `🎧 <b>Surah Audio Library</b> (${total} available · Page ${page + 1}/${totalPages})\nTap any Surah below to listen directly in chat:`,
+        {
+          parse_mode: "HTML",
+          reply_markup: buildSurahListKeyboard(items, page, totalPages),
+        }
+      );
+    } catch {
+      // Ignore if message text/markup unchanged
+    }
+  });
+
+  bot.callbackQuery(/^surah:send:([a-zA-Z0-9_-]+)$/, async (ctx) => {
+    const assetId = ctx.match[1]!;
+    const asset = await prisma.audioAsset.findUnique({ where: { id: assetId } });
+    if (!asset || asset.status !== ContentStatus.APPROVED) {
+      await ctx.answerCallbackQuery({ text: "This Surah audio is no longer available." });
+      return;
+    }
+
+    await ctx.answerCallbackQuery({ text: `Sending ${asset.title}...` });
+    try {
+      const audioInput = await resolveGrammyAudioInput(asset.audioUrl);
+      if (!audioInput) {
+        await ctx.reply("Unable to load audio file right now.");
+        return;
+      }
+
+      const captionParts = [`🎧 <b>${escapeTelegramHtml(asset.title)}</b>`];
+      if (asset.performer) {
+        captionParts.push(`Reciter: ${escapeTelegramHtml(asset.performer)}`);
+      }
+      if (asset.description) {
+        captionParts.push(escapeTelegramHtml(asset.description));
+      }
+
+      await ctx.replyWithAudio(audioInput, {
+        caption: captionParts.join("\n"),
+        parse_mode: "HTML",
+        title: asset.title,
+        ...(asset.performer ? { performer: asset.performer } : {}),
+      });
+
+      await prisma.audioAsset.update({
+        where: { id: asset.id },
+        data: { lastDeliveredAt: new Date(), deliveryCount: { increment: 1 } },
+      });
+    } catch (err) {
+      logger.error("Failed sending on-demand Surah audio", {
+        assetId: asset.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      await ctx.reply("Sorry, could not send that audio file right now. Please try another Surah.");
+    }
   });
 
   bot.callbackQuery(/^ack:(b|o):([a-zA-Z0-9_-]+)$/, async (ctx) => {
